@@ -286,6 +286,66 @@ enum SharedStore {
         return transition
     }
 
+    enum SyncedCommitResult: Sendable {
+        case committed(SnapshotTransition)
+        case keptNewer(UsageSnapshot)
+        case unavailable
+    }
+
+    /// Commits a CloudKit-synced Antigravity envelope atomically under the
+    /// cache lock. Preserves the local account id, updates the hashed
+    /// `AccountIdentity` digest when supplied, and refuses to overwrite a
+    /// strictly newer cached snapshot.
+    @discardableResult
+    static func commitSyncedSnapshot(
+        _ envelope: SyncedSnapshotEnvelope,
+        for id: UUID
+    ) throws -> SyncedCommitResult {
+        guard !AccountDeletionStore.isDeleted(id) else { return .unavailable }
+        var result: SyncedCommitResult = .unavailable
+        var didMutate = false
+        let revision = try mutate { states in
+            guard !AccountDeletionStore.isDeleted(id) else { return }
+            guard let index = states.firstIndex(where: { $0.account.id == id }) else { return }
+            let incoming = envelope.snapshot
+            let identity = envelope.accountDigest.flatMap {
+                AccountIdentity.prehashed(provider: envelope.provider, digest: $0)
+            }
+            if let existing = states[index].snapshot, existing.fetchedAt > incoming.fetchedAt {
+                if let identity, states[index].account.identity != identity {
+                    states[index].account.identity = identity
+                    didMutate = true
+                }
+                result = .keptNewer(existing)
+                return
+            }
+            let previous = states[index].snapshot
+            if let identity {
+                states[index].account.identity = identity
+            }
+            states[index].snapshot = incoming
+            states[index].lastError = nil
+            states[index].lastFailure = nil
+            states[index].updatedAt = incoming.fetchedAt
+            didMutate = true
+            result = .committed(SnapshotTransition(
+                account: states[index].account,
+                previousSnapshot: previous,
+                currentSnapshot: incoming))
+        }
+        if case .committed(let transition) = result, !AccountDeletionStore.isDeleted(id) {
+            do {
+                try UsageHistoryStore.record(snapshot: transition.currentSnapshot, for: id)
+            } catch {
+                AmmoLog.sharedStore.error("Unable to record synced usage history: \(String(describing: error), privacy: .private)")
+            }
+        }
+        if didMutate {
+            WidgetInvalidator.shared.invalidate(reason: .cacheCommitted, revision: revision)
+        }
+        return result
+    }
+
     /// Edits one stored account in place.
     ///
     /// The closure mutates the persisted value rather than replacing it, so

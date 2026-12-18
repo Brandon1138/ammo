@@ -27,6 +27,7 @@ enum DemoData {
         (.claude, UUID(uuidString: "D0000000-0000-0000-0000-000000000002")!, "Claude sample"),
         (.cursor, UUID(uuidString: "D0000000-0000-0000-0000-000000000003")!, "Cursor sample"),
         (.openRouter, UUID(uuidString: "D0000000-0000-0000-0000-000000000004")!, "OpenRouter sample"),
+        (.antigravity, UUID(uuidString: "D0000000-0000-0000-0000-000000000005")!, "Antigravity sample"),
     ]
 
     static func states(now: Date = Date()) -> [AccountState] {
@@ -55,10 +56,21 @@ enum DemoData {
                     LimitWindow(kind: .monthly, label: "Other Models", usedPercent: 18,
                                 resetsAt: now.addingTimeInterval(12 * 24 * 60 * 60)),
                 ]
-            case .openRouter, .antigravity:
+            case .antigravity:
+                windows = [
+                    LimitWindow(kind: .session, label: "Gemini 5-hour", usedPercent: 77,
+                                resetsAt: now.addingTimeInterval(0.9 * 60 * 60)),
+                    LimitWindow(kind: .weekly, label: "Gemini weekly", usedPercent: 20,
+                                resetsAt: now.addingTimeInterval(6.8 * 24 * 60 * 60)),
+                    LimitWindow(kind: .session, label: "Claude/GPT 5-hour", usedPercent: 46,
+                                resetsAt: now.addingTimeInterval(4.1 * 60 * 60)),
+                    LimitWindow(kind: .weekly, label: "Claude/GPT weekly", usedPercent: 23,
+                                resetsAt: now.addingTimeInterval(6.9 * 24 * 60 * 60)),
+                ]
+            case .openRouter:
                 windows = []
             }
-            let onDemand: [OnDemandUsage]
+            let onDemand: [OnDemandUsage]?
             if provider == .openRouter {
                 onDemand = [
                     OnDemandUsage(id: "demo-openrouter-key-spending",
@@ -69,6 +81,8 @@ enum DemoData {
                                   isUnlimited: true,
                                   used: 23.75),
                 ]
+            } else if provider == .antigravity {
+                onDemand = nil
             } else {
                 onDemand = [
                     OnDemandUsage(id: "demo-\(provider.rawValue)-personal",

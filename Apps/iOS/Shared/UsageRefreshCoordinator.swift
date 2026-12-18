@@ -130,6 +130,10 @@ actor UsageRefreshCoordinator {
         }
         let account = state.account
 
+        if account.provider == .antigravity {
+            return await executeAntigravity(account: account, reason: reason)
+        }
+
         guard let provider = provider(for: account) else {
             let message = "\(account.provider.displayName) is not supported yet"
             var didPersist = false
@@ -221,6 +225,110 @@ actor UsageRefreshCoordinator {
                         failure: UsageFailureClassifier.classify(error),
                         status: error.httpStatus,
                         diagnostic: Self.persistedDiagnostic(for: error))
+        } catch {
+            guard !Task.isCancelled, isCurrent(account) else {
+                return cancelledOrUnavailable(account)
+            }
+            return fail(account: account,
+                        technicalError: String(describing: error),
+                        failure: UsageFailureClassifier.classify(error),
+                        status: nil)
+        }
+    }
+
+    private nonisolated static func executeAntigravity(
+        account: StoredAccount,
+        reason: RefreshReason
+    ) async -> RefreshOutcome {
+        #if !AMMO_WIDGET_EXTENSION && canImport(CloudKit)
+        return await executeAntigravity(
+            account: account,
+            reason: reason,
+            fetcher: CloudKitAntigravityFetcher())
+        #else
+        let currentState = SharedStore.load().first { $0.account == account }
+        let nextEligibleAt = RefreshLedgerStore.nextEligibleAt(accountID: account.id, reason: reason)
+            ?? Date().addingTimeInterval(RefreshLedgerStore.minimumFetchInterval)
+        if currentState?.snapshot != nil {
+            return .cached(accountID: account.id, nextEligibleAt: nextEligibleAt)
+        }
+        return .failed(accountID: account.id,
+                       message: "Widgets read cached Antigravity usage only",
+                       nextEligibleAt: nextEligibleAt,
+                       didPersist: false)
+        #endif
+    }
+
+    /// CloudKit-only refresh path for Antigravity. Never reads Keychain, never
+    /// touches Google OAuth, and never makes non-CloudKit network requests.
+    nonisolated static func executeAntigravity(
+        account: StoredAccount,
+        reason: RefreshReason,
+        fetcher: any AntigravityCloudKitFetching
+    ) async -> RefreshOutcome {
+        let accountID = account.id
+        guard !Task.isCancelled else { return cancelled(accountID) }
+        guard isCurrent(account) else { return accountUnavailable(accountID) }
+
+        let claim = RefreshLedgerStore.claim(accountID: accountID, reason: reason)
+        guard claim.isGranted else {
+            guard isCurrent(account), !Task.isCancelled else {
+                return cancelledOrUnavailable(account)
+            }
+            AmmoLog.refresh.debug("Using cached Antigravity usage; refresh is throttled")
+            let currentState = SharedStore.load().first { $0.account == account }
+            return throttledOutcome(accountID: accountID,
+                                    nextEligibleAt: claim.nextEligibleAt,
+                                    hasSnapshot: currentState?.snapshot != nil)
+        }
+
+        do {
+            try ensureActive(account)
+            let records = try await fetcher.fetchRecords()
+            try ensureActive(account)
+            let envelope = try AntigravitySyncClient.selectNewestEnvelope(from: records)
+            try ensureActive(account)
+            let commitResult = try SharedStore.commitSyncedSnapshot(envelope, for: accountID)
+            switch commitResult {
+            case .committed(let transition):
+                try ensureActive(transition.account)
+                RefreshLedgerStore.finishSuccess(accountID: accountID,
+                                                 snapshot: transition.currentSnapshot,
+                                                 previousSnapshot: transition.previousSnapshot,
+                                                 at: Date())
+                try ensureActive(transition.account)
+                AmmoLog.refresh.info("Synced Antigravity usage from CloudKit (\(reason.rawValue, privacy: .public))")
+                return .refreshed(accountID: accountID)
+            case .keptNewer(let existing):
+                try Task.checkCancellation()
+                guard !AccountDeletionStore.isDeleted(accountID),
+                      SharedStore.load().contains(where: { $0.account.id == accountID })
+                else { throw AccountRemovedError() }
+                RefreshLedgerStore.finishSuccess(accountID: accountID,
+                                                 snapshot: existing,
+                                                 previousSnapshot: existing,
+                                                 at: Date())
+                let nextEligibleAt = RefreshLedgerStore.nextEligibleAt(accountID: accountID,
+                                                                       reason: reason)
+                    ?? Date().addingTimeInterval(RefreshLedgerStore.minimumFetchInterval)
+                AmmoLog.refresh.debug("Kept newer cached Antigravity snapshot")
+                return .cached(accountID: accountID, nextEligibleAt: nextEligibleAt)
+            case .unavailable:
+                throw AccountRemovedError()
+            }
+        } catch is CancellationError {
+            return cancelled(accountID)
+        } catch is AccountRemovedError {
+            return accountUnavailable(accountID)
+        } catch let error as AntigravitySyncError {
+            guard !Task.isCancelled, isCurrent(account) else {
+                return cancelledOrUnavailable(account)
+            }
+            return fail(account: account,
+                        technicalError: String(describing: error),
+                        failure: error.usageFailureKind,
+                        status: error == .rateLimited ? 429 : nil,
+                        diagnostic: error.persistedDiagnostic)
         } catch {
             guard !Task.isCancelled, isCurrent(account) else {
                 return cancelledOrUnavailable(account)
