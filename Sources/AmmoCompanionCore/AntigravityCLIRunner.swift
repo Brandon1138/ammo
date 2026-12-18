@@ -111,11 +111,10 @@ public struct AntigravityCLIRunner: Sendable {
             }
         }
         guard process.terminationStatus == 0 else {
-            if arguments.first == "usage" {
+            if arguments.first == "usage",
+               (try? JSONSerialization.jsonObject(with: output)) is [String: Any] {
                 do { _ = try AntigravityCLIParser.parseCLIUsageReport(output) }
-                catch let error as UsageError {
-                    if case .notAuthenticated = error { throw error }
-                }
+                catch let error as UsageError { throw error }
             }
             throw Failure.commandFailed
         }

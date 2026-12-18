@@ -34,6 +34,8 @@ public enum UsageFailureClassifier {
                 return .invalidResponse
             case .notAuthenticated:
                 return .authentication
+            case .quotaNotReported:
+                return .unavailable
             }
         }
 

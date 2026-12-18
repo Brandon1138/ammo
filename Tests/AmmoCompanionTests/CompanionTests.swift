@@ -11,7 +11,7 @@ struct CompanionTests {
     private var binary: URL { directory.appendingPathComponent("agy") }
 
     private func fake(_ body: String, version: String = "1.6.0", timeout: TimeInterval = 2) throws -> Runner {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let script = """
         #!/bin/sh
         if [ "$*" = "--version" ]; then echo "agy v\(version)"; exit 0; fi
@@ -29,7 +29,7 @@ struct CompanionTests {
 
     @Test func valid() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
-        let runner = try fake(#"echo '{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}'"#)
+        let runner = try fake(#"echo '{"status":"SUCCESS","groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}'"#)
         let data = try await runner.usageReport()
         #expect(try AntigravityCLIParser.parseCLIUsageReport(data).windows.first?.usedPercent == 50)
     }
@@ -52,10 +52,34 @@ struct CompanionTests {
         await #expect(throws: Runner.Failure.unsupportedVersion) { try await runner.usageReport() }
     }
 
-    @Test func nonzero() async throws {
+    @Test func nonzeroPlainTextCollapsesToCommandFailed() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let runner = try fake("echo private@example.test; exit 9", version: "1.5.22")
         await #expect(throws: Runner.Failure.commandFailed) { try await runner.usageReport() }
+    }
+
+    @Test func nonzeroForwardsParsedUsageErrors() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let authRunner = try fake(#"echo '{"status":"ERROR","error":{"code":"GEMINI_API_KEY_UNSUPPORTED","message":"Sign in"}}'; exit 1"#)
+        do {
+            _ = try await authRunner.usageReport()
+            Issue.record("Expected notAuthenticated")
+        } catch UsageError.notAuthenticated {}
+
+        let errorRunner = try fake(#"echo '{"status":"ERROR","error":{"code":"INTERNAL","message":"boom"}}'; exit 1"#)
+        do {
+            _ = try await errorRunner.usageReport()
+            Issue.record("Expected malformedResponse")
+        } catch UsageError.malformedResponse {}
+
+        let workspaceRunner = try fake(#"echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Workspace","buckets":[]}]}}}'; exit 1"#)
+        do {
+            _ = try await workspaceRunner.usageReport()
+            Issue.record("Expected quotaNotReported")
+        } catch UsageError.quotaNotReported {}
+
+        let successNonZero = try fake(#"echo '{"status":"SUCCESS","groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}'; exit 1"#)
+        await #expect(throws: Runner.Failure.commandFailed) { try await successNonZero.usageReport() }
     }
 
     @Test func cap() async throws {
@@ -91,7 +115,7 @@ struct CompanionTests {
         let window = LimitWindow(kind: .session, label: "Gemini 5-hour", usedPercent: usage,
                                  resetsAt: start.addingTimeInterval(100 + shift), isBlockedByParentWindow: blocked)
         let snapshot = UsageSnapshot(provider: .antigravity, plan: plan, windows: [window], fetchedAt: start)
-        return SyncedSnapshotEnvelope(provider: .antigravity, label: "Work", source: .statusLine,
+        return SyncedSnapshotEnvelope(provider: .antigravity, source: .statusLine,
                                       snapshot: snapshot, exportedAt: start.addingTimeInterval(age))
     }
 
@@ -134,6 +158,154 @@ struct CompanionTests {
             }
         }
         #expect(try SyncedSnapshotEnvelope.decode(from: old.readDataToEndOfFile()) == first)
+    }
+
+    @Test func accountDigestStorePersistsDigestOnlyWith0600() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("account-digest.json")
+        let store = AccountDigestStore(url: url)
+        #expect(store.load() == nil)
+        #expect(throws: UsageError.self) { try store.save("user@example.test") }
+        let digest = AccountIdentity.digest(provider: .antigravity, subject: "user@example.test")
+        try store.save(digest)
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o600)
+        let raw = try Data(contentsOf: url)
+        let json = try #require(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        #expect(Set(json.keys) == ["accountDigest"])
+        #expect(!String(decoding: raw, as: UTF8.self).contains("@"))
+        #expect(store.load() == digest)
+
+        let symlink = directory.appendingPathComponent("link.json")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: url)
+        #expect(AccountDigestStore(url: symlink).load() == nil)
+    }
+
+    @Test func cliStatusLineCachesDigestAndRefreshAttachesItOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let countFile = directory.appendingPathComponent("usage-count")
+        let runner = try fake("""
+        echo x >> "\(countFile.path)"
+        echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.25},{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.0}]}]}}}'
+        """)
+        let output = directory.appendingPathComponent("out.json")
+        let state = directory.appendingPathComponent("state.json")
+        let digestFile = directory.appendingPathComponent("digest.json")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let refreshNoDigest = try await CompanionService.run(
+            arguments: ["refresh", "--output", output.path, "--digest-file", digestFile.path],
+            runner: runner,
+            now: now
+        )
+        #expect(refreshNoDigest == nil)
+        let firstRefresh = try SyncedSnapshotEnvelope.decode(from: Data(contentsOf: output))
+        #expect(firstRefresh.accountDigest == nil)
+        #expect(firstRefresh.source == .cliUsage)
+        #expect(firstRefresh.snapshot.windows.first?.isBlockedByParentWindow == true)
+        #expect(try String(contentsOf: countFile, encoding: .utf8).split(separator: "\n").count == 1)
+
+        let stdinWithEmail = Data("""
+        {"plan_tier":"Google AI Pro","email":" Person@Example.Test ","extra_field":true,
+         "quota":{"gemini-5h":{"remaining_fraction":0.5,"reset_in_seconds":120}}}
+        """.utf8)
+        let dryRunOutput = try await CompanionService.run(
+            arguments: ["statusline", "--dry-run", "--state-file", state.path, "--digest-file", digestFile.path],
+            stdin: { stdinWithEmail },
+            runner: runner,
+            now: now
+        )
+        let dryRunJSON = try #require(dryRunOutput)
+        #expect(!dryRunJSON.contains("@"))
+        let dryRunObject = try #require(JSONSerialization.jsonObject(with: Data(dryRunJSON.utf8)) as? [String: Any])
+        #expect(dryRunObject["label"] == nil)
+        #expect(Set(dryRunObject.keys) == ["schemaVersion", "provider", "accountDigest", "source", "snapshot", "exportedAt"])
+        #expect(!FileManager.default.fileExists(atPath: state.path))
+        #expect(!FileManager.default.fileExists(atPath: digestFile.path))
+
+        _ = try await CompanionService.run(
+            arguments: ["statusline", "--output", output.path, "--state-file", state.path, "--digest-file", digestFile.path],
+            stdin: { stdinWithEmail },
+            runner: runner,
+            now: now
+        )
+        let expectedDigest = AccountIdentity.digest(provider: .antigravity, subject: "person@example.test")
+        let statusLineEnvelope = try SyncedSnapshotEnvelope.decode(from: Data(contentsOf: output))
+        #expect(statusLineEnvelope.accountDigest == expectedDigest)
+        #expect(statusLineEnvelope.source == .statusLine)
+        #expect(AccountDigestStore(url: digestFile).load() == expectedDigest)
+
+        let stdinNoEmail = Data(#"{"quota":{"gemini-5h":{"remaining_fraction":0.2}}}"#.utf8)
+        _ = try await CompanionService.run(
+            arguments: ["statusline", "--output", output.path, "--state-file", state.path, "--digest-file", digestFile.path],
+            stdin: { stdinNoEmail },
+            runner: runner,
+            now: now.addingTimeInterval(5)
+        )
+        #expect(AccountDigestStore(url: digestFile).load() == expectedDigest)
+
+        _ = try await CompanionService.run(
+            arguments: ["refresh", "--output", output.path, "--digest-file", digestFile.path],
+            runner: runner,
+            now: now.addingTimeInterval(10)
+        )
+        let secondRefresh = try SyncedSnapshotEnvelope.decode(from: Data(contentsOf: output))
+        #expect(secondRefresh.accountDigest == expectedDigest)
+        #expect(secondRefresh.source == .cliUsage)
+        #expect(try String(contentsOf: countFile, encoding: .utf8).split(separator: "\n").count == 2)
+        let rawEnvelope = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: output)) as? [String: Any])
+        #expect(rawEnvelope["label"] == nil)
+
+        let statusOutput = try await CompanionService.run(
+            arguments: ["status", "--state-file", state.path, "--digest-file", digestFile.path],
+            runner: runner
+        )
+        let statusText = try #require(statusOutput)
+        #expect(statusText.contains("agy: 1.6.0 (ready)"))
+        #expect(statusText.contains("lastPublish:"))
+        #expect(statusText.contains("source=statusLine"))
+        #expect(statusText.contains("accountDigest: cached"))
+        #expect(!statusText.contains(expectedDigest))
+        #expect(try String(contentsOf: countFile, encoding: .utf8).split(separator: "\n").count == 2)
+    }
+
+    @Test func cliSetupCheckAndArgumentValidation() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runner = try fake("exit 0")
+        let settingsDir = directory.appendingPathComponent(".gemini/antigravity-cli")
+        let missingOutput = try await CompanionService.run(
+            arguments: ["setup-check"],
+            runner: runner,
+            home: directory
+        )
+        let missingText = try #require(missingOutput)
+        #expect(missingText.contains("1.6.0"))
+        #expect(missingText.contains("ammo-companion statusline"))
+
+        try FileManager.default.createDirectory(at: settingsDir, withIntermediateDirectories: true)
+        try Data(#"{"statusLine":{"command":"ammo-companion statusline"}}"#.utf8)
+            .write(to: settingsDir.appendingPathComponent("settings.json"))
+        let foundOutput = try await CompanionService.run(
+            arguments: ["setup-check"],
+            runner: runner,
+            home: directory
+        )
+        let foundText = try #require(foundOutput)
+        #expect(foundText.contains("Existing statusLine command found."))
+
+        for bad in [
+            ["statusline", "--label", "Work"],
+            ["refresh", "--label", "Work"],
+            ["refresh", "--min-interval", "10"],
+            ["status", "--output", "/tmp/out.json"],
+            ["setup-check", "--extra"],
+            ["unknown"],
+        ] {
+            await #expect(throws: CompanionService.Failure.arguments) {
+                _ = try await CompanionService.run(arguments: bad[...], runner: runner, home: directory)
+            }
+        }
     }
 }
 #endif

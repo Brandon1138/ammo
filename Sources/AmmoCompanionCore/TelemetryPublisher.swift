@@ -7,13 +7,8 @@ public protocol TelemetryPublisher: Sendable {
     func publish(_ envelope: SyncedSnapshotEnvelope) async throws
 }
 
-public struct LocalFileSnapshotPublisher: TelemetryPublisher {
-    public let url: URL
-
-    public init(url: URL) { self.url = url }
-
-    public func publish(_ envelope: SyncedSnapshotEnvelope) async throws {
-        let data = try SyncedSnapshotEnvelope.encode(envelope)
+enum PrivateFileWriter {
+    static func write(_ data: Data, to url: URL) throws {
         let parent = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -26,6 +21,17 @@ public struct LocalFileSnapshotPublisher: TelemetryPublisher {
         try handle.write(contentsOf: data)
         try handle.close()
         guard rename(temporary.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+}
+
+public struct LocalFileSnapshotPublisher: TelemetryPublisher {
+    public let url: URL
+
+    public init(url: URL) { self.url = url }
+
+    public func publish(_ envelope: SyncedSnapshotEnvelope) async throws {
+        let data = try SyncedSnapshotEnvelope.encode(envelope)
+        try PrivateFileWriter.write(data, to: url)
     }
 }
 
@@ -56,7 +62,6 @@ public struct CloudKitSnapshotPublisher: TelemetryPublisher {
         record["schemaVersion"] = envelope.schemaVersion
         record["provider"] = envelope.provider.rawValue
         record["accountDigest"] = envelope.accountDigest
-        record["label"] = envelope.label
         record["source"] = envelope.source.rawValue
         record["exportedAt"] = envelope.exportedAt
         record["payloadJSON"] = String(decoding: data, as: UTF8.self)

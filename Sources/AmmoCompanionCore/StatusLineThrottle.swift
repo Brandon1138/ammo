@@ -3,11 +3,15 @@ import Foundation
 import UsageKit
 
 public struct StatusLineThrottle: Sendable {
-    private let stateFile: URL
+    public static var defaultStateFile: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cache/ammo-companion/statusline-state.json")
+    }
+
+    public let stateFile: URL
     private let minInterval: TimeInterval
 
-    public init(stateFile: URL = FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent(".cache/ammo-companion/statusline-state.json"),
+    public init(stateFile: URL = Self.defaultStateFile,
                 minInterval: TimeInterval = 60) {
         self.stateFile = stateFile
         self.minInterval = minInterval
@@ -19,7 +23,7 @@ public struct StatusLineThrottle: Sendable {
         guard let data = try? Data(contentsOf: stateFile),
               let last = try? SyncedSnapshotEnvelope.decode(from: data),
               last.provider == next.provider, last.accountDigest == next.accountDigest,
-              last.label == next.label, last.source == next.source,
+              last.source == next.source,
               last.snapshot.plan == next.snapshot.plan,
               last.snapshot.windows.count == next.snapshot.windows.count,
               next.exportedAt >= last.exportedAt,
