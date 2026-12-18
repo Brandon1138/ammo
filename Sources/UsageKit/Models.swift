@@ -41,14 +41,18 @@ public struct LimitWindow: Codable, Sendable, Identifiable, Equatable {
     public let usedPercent: Double
     public let resetsAt: Date?
 
+    public let isBlockedByParentWindow: Bool?
+
     public var id: String { "\(kind.rawValue):\(label)" }
     public var remainingPercent: Double { min(100, max(0, 100 - usedPercent)) }
 
-    public init(kind: WindowKind, label: String, usedPercent: Double, resetsAt: Date?) {
+    public init(kind: WindowKind, label: String, usedPercent: Double, resetsAt: Date?,
+                isBlockedByParentWindow: Bool? = nil) {
         self.kind = kind
         self.label = label
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
+        self.isBlockedByParentWindow = isBlockedByParentWindow
     }
 }
 
@@ -359,5 +363,50 @@ public enum UsageError: Error, CustomStringConvertible {
         case .malformedResponse(let detail): return "Malformed response: \(detail)"
         case .notAuthenticated(let detail): return "Not authenticated: \(detail)"
         }
+    }
+}
+
+public enum SyncedSnapshotSource: String, Codable, Sendable, Equatable {
+    case statusLine, cliUsage
+}
+
+public struct SyncedSnapshotEnvelope: Codable, Sendable, Equatable {
+    public static let currentSchemaVersion = 1
+
+    public let schemaVersion: Int
+    public let provider: ProviderID
+    public let accountDigest: String?
+    public let label: String
+    public let source: SyncedSnapshotSource
+    public let snapshot: UsageSnapshot
+    public let exportedAt: Date
+
+    public init(schemaVersion: Int = Self.currentSchemaVersion, provider: ProviderID,
+                accountDigest: String? = nil, label: String, source: SyncedSnapshotSource,
+                snapshot: UsageSnapshot, exportedAt: Date = Date()) {
+        self.schemaVersion = schemaVersion
+        self.provider = provider
+        self.accountDigest = accountDigest
+        self.label = label
+        self.source = source
+        self.snapshot = snapshot
+        self.exportedAt = exportedAt
+    }
+
+    private func validate() throws {
+        guard schemaVersion == Self.currentSchemaVersion, provider == snapshot.provider,
+              accountDigest.map({ AccountIdentity.prehashed(provider: provider, digest: $0) != nil }) ?? true
+        else { throw UsageError.malformedResponse("Invalid synced snapshot") }
+    }
+
+    public static func encode(_ envelope: Self) throws -> Data {
+        try envelope.validate()
+        return try UsageCacheCodec.encode(envelope)
+    }
+
+    public static func decode(from data: Data) throws -> Self {
+        let envelope = try UsageCacheCodec.decode(Self.self, from: data)
+        try envelope.validate()
+        return envelope
     }
 }

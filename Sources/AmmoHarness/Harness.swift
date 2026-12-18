@@ -2,6 +2,7 @@ import Foundation
 import UsageKit
 
 #if os(macOS)
+import AmmoCompanionCore
 
 /// Development harness: proves the UsageKit adapters against real accounts using the
 /// credentials the Claude Code and Codex CLIs already store on this Mac.
@@ -12,6 +13,10 @@ import UsageKit
 @main
 struct Harness {
     static func main() async {
+        if CommandLine.arguments.contains("--antigravity-only") {
+            await runAntigravity()
+            return
+        }
         if CommandLine.arguments.contains("--raw-claude") {
             await runRawClaude()
             return
@@ -19,7 +24,18 @@ struct Harness {
         print("AMMO harness — \(Self.timestamp())\n")
         async let claude: Void = runClaude()
         async let codex: Void = runCodex()
-        _ = await (claude, codex)
+        async let antigravity: Void = runAntigravity()
+        _ = await (claude, codex, antigravity)
+    }
+
+    static func runAntigravity() async {
+        do {
+            let data = try await AntigravityCLIRunner().usageReport()
+            let snapshot = try AntigravityCLIParser.parseCLIUsageReport(data)
+            print(render(snapshot, plan: snapshot.plan))
+        } catch {
+            print(section("ANTIGRAVITY", detail: "FAILED — \(error)"))
+        }
     }
 
     // MARK: - Claude (token from macOS Keychain, same item the CLI uses)
@@ -138,7 +154,11 @@ struct Harness {
         for window in snapshot.windows {
             let bar = Self.bar(percent: window.usedPercent)
             let reset = window.resetsAt.map { "resets \(relative($0))" } ?? ""
-            let label = window.label.padding(toLength: 10, withPad: " ", startingAt: 0)
+            let label = window.label.padding(toLength: max(10, window.label.count), withPad: " ", startingAt: 0)
+            if window.isBlockedByParentWindow == true {
+                out += "  \(label) blocked by weekly limit\n"
+                continue
+            }
             out += String(format: "  %@ %@ %3.0f%% used   %@\n",
                           label, bar, window.usedPercent, reset)
         }
