@@ -1,0 +1,21 @@
+{
+  "plan_tier": "Google AI Pro",
+  "quota": {
+    "gemini-weekly": {
+      "remaining_fraction": 0.8,
+      "reset_time": "2026-12-25T15:31:17Z"
+    },
+    "gemini-5h": {
+      "remaining_fraction": 0.23,
+      "reset_in_seconds": 3120
+    },
+    "3p-weekly": {
+      "remaining_fraction": 0.77,
+      "reset_time": "2026-12-25T18:45:39Z"
+    },
+    "3p-5h": {
+      "remaining_fraction": 0.54,
+      "reset_time": "2026-12-18T23:45:39Z"
+    }
+  }
+}

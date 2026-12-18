@@ -15,6 +15,10 @@ let package = Package(
         .executableTarget(name: "AmmoCompanion", dependencies: ["UsageKit", "AmmoCompanionCore"]),
         .executableTarget(name: "AmmoHarness", dependencies: ["UsageKit", "AmmoCompanionCore"]),
         .testTarget(name: "AmmoCompanionTests", dependencies: ["UsageKit", "AmmoCompanionCore"]),
-        .testTarget(name: "UsageKitTests", dependencies: ["UsageKit"]),
+        .testTarget(
+            name: "UsageKitTests",
+            dependencies: ["UsageKit"],
+            resources: [.copy("Fixtures")]
+        ),
     ]
 )
