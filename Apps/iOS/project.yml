@@ -15,8 +15,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: 0.1.0
-    CURRENT_PROJECT_VERSION: 20
+    MARKETING_VERSION: 0.2.0
+    CURRENT_PROJECT_VERSION: 21
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: JN24JD42L3
     TARGETED_DEVICE_FAMILY: "1"
@@ -54,6 +54,8 @@ targets:
       properties:
         com.apple.security.application-groups: [group.com.brandon.ammo]
         keychain-access-groups: [$(AppIdentifierPrefix)com.brandon.ammo.shared]
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.brandon.ammo]
+        com.apple.developer.icloud-services: [CloudKit]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.brandon.ammo
@@ -90,6 +92,7 @@ targets:
       base:
         ENABLE_DEBUG_DYLIB: false
         PRODUCT_BUNDLE_IDENTIFIER: com.brandon.ammo.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: AMMO_WIDGET_EXTENSION
         TARGETED_DEVICE_FAMILY: "1"
         SKIP_INSTALL: true
 

@@ -1,0 +1,63 @@
+{
+  "command": {
+    "data": {
+      "description": "Within each group, models share a weekly limit and a 5-hour limit.",
+      "groups": [
+        {
+          "buckets": [
+            {
+              "description": "You have used some of your weekly limit.",
+              "id": "gemini-weekly",
+              "name": "Weekly Limit Remaining",
+              "remaining_fraction": 0.8,
+              "reset_time": "2026-12-25T15:31:17Z",
+              "window": "weekly"
+            },
+            {
+              "description": "Five hour limit data is temporarily unavailable.",
+              "id": "gemini-5h",
+              "name": "Five Hour Limit Remaining",
+              "reset_time": "2026-12-18T20:31:17Z",
+              "window": "5h"
+            }
+          ],
+          "description": "Models within this group: Gemini Neon, Gemini Carbon, Gemini Helium, Gemini Hydrogen, Orchestrator (Neon), Orchestrator (Carbon)",
+          "name": "Gemini Models"
+        },
+        {
+          "buckets": [
+            {
+              "description": "Weekly limit data is temporarily unavailable.",
+              "id": "3p-weekly",
+              "name": "Weekly Limit Remaining",
+              "window": "weekly"
+            },
+            {
+              "description": "You have used some of your 5-hour limit.",
+              "id": "3p-5h",
+              "name": "Five Hour Limit Remaining",
+              "remaining_fraction": 0.5,
+              "reset_time": "2026-12-18T23:45:39Z",
+              "window": "5h"
+            }
+          ],
+          "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+          "name": "Claude and GPT models"
+        }
+      ]
+    },
+    "name": "usage"
+  },
+  "conversation_id": "",
+  "duration_seconds": 0,
+  "num_turns": 0,
+  "response": "Gemini Models\tWeekly Limit Remaining\t80%\t2026-12-25T15:31:17Z\nGemini Models\tFive Hour Limit Remaining\tunavailable\t2026-12-18T20:31:17Z\nClaude and GPT models\tWeekly Limit Remaining\tunavailable\t\nClaude and GPT models\tFive Hour Limit Remaining\t50%\t2026-12-18T23:45:39Z\n",
+  "status": "SUCCESS",
+  "usage": {
+    "cache_read_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "total_tokens": 0
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "command": {
+    "data": {
+      "groups": []
+    },
+    "name": "usage"
+  },
+  "conversation_id": "",
+  "duration_seconds": 0,
+  "error": {
+    "code": "GEMINI_API_KEY_UNSUPPORTED",
+    "message": "GEMINI_API_KEY authentication is not supported by usage reporting."
+  },
+  "num_turns": 0,
+  "response": "Usage reporting is not available when GEMINI_API_KEY is set. Sign in with a supported account.",
+  "status": "ERROR",
+  "usage": {
+    "cache_read_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "total_tokens": 0
+  }
+}

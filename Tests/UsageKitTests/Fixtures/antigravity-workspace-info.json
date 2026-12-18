@@ -1,0 +1,27 @@
+{
+  "command": {
+    "data": {
+      "description": "Workspace accounts manage quota at the organization level. Individual percentage limits are not reported.",
+      "groups": [
+        {
+          "buckets": [],
+          "description": "No individual limits reported for this Workspace tier.",
+          "name": "Workspace"
+        }
+      ]
+    },
+    "name": "usage"
+  },
+  "conversation_id": "",
+  "duration_seconds": 0,
+  "num_turns": 0,
+  "response": "Workspace\tNo individual limits reported\n",
+  "status": "SUCCESS",
+  "usage": {
+    "cache_read_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "total_tokens": 0
+  }
+}

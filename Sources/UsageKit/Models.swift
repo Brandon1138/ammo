@@ -6,12 +6,12 @@ public enum ProviderID: String, Codable, CaseIterable, Sendable, Identifiable {
     case codex
     case cursor
     case openRouter = "openrouter"
-    // Known issue: planned, not yet implemented. See SPEC.md "Deferred providers".
+    // Supported via Mac companion snapshot sync (no direct iOS OAuth).
     case antigravity
 
     /// Providers that have complete onboarding and refresh paths in this build.
     /// `allCases` also contains persisted/deferred identities for decode safety.
-    public static let supported: [ProviderID] = [.claude, .codex, .cursor, .openRouter]
+    public static let supported: [ProviderID] = [.claude, .codex, .cursor, .openRouter, .antigravity]
 
     public var id: String { rawValue }
 
@@ -41,14 +41,18 @@ public struct LimitWindow: Codable, Sendable, Identifiable, Equatable {
     public let usedPercent: Double
     public let resetsAt: Date?
 
+    public let isBlockedByParentWindow: Bool?
+
     public var id: String { "\(kind.rawValue):\(label)" }
     public var remainingPercent: Double { min(100, max(0, 100 - usedPercent)) }
 
-    public init(kind: WindowKind, label: String, usedPercent: Double, resetsAt: Date?) {
+    public init(kind: WindowKind, label: String, usedPercent: Double, resetsAt: Date?,
+                isBlockedByParentWindow: Bool? = nil) {
         self.kind = kind
         self.label = label
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
+        self.isBlockedByParentWindow = isBlockedByParentWindow
     }
 }
 
@@ -352,12 +356,68 @@ public enum UsageError: Error, CustomStringConvertible {
     case http(status: Int, body: String)
     case malformedResponse(String)
     case notAuthenticated(String)
+    case quotaNotReported(String)
 
     public var description: String {
         switch self {
         case .http(let status, let body): return "HTTP \(status): \(body.prefix(300))"
         case .malformedResponse(let detail): return "Malformed response: \(detail)"
         case .notAuthenticated(let detail): return "Not authenticated: \(detail)"
+        case .quotaNotReported(let detail): return "Quota not reported: \(detail)"
         }
+    }
+}
+
+public enum SyncedSnapshotSource: String, Codable, Sendable, Equatable {
+    case statusLine, cliUsage
+}
+
+public struct SyncedSnapshotEnvelope: Codable, Sendable, Equatable {
+    public static let currentSchemaVersion = 1
+
+    public let schemaVersion: Int
+    public let provider: ProviderID
+    public let accountDigest: String?
+    public let source: SyncedSnapshotSource
+    public let snapshot: UsageSnapshot
+    public let exportedAt: Date
+
+    public init(schemaVersion: Int = Self.currentSchemaVersion, provider: ProviderID,
+                accountDigest: String? = nil, source: SyncedSnapshotSource,
+                snapshot: UsageSnapshot, exportedAt: Date = Date()) {
+        self.schemaVersion = schemaVersion
+        self.provider = provider
+        self.accountDigest = accountDigest
+        self.source = source
+        self.snapshot = snapshot
+        self.exportedAt = exportedAt
+    }
+
+    private func validate() throws {
+        guard schemaVersion == Self.currentSchemaVersion,
+              provider == .antigravity,
+              provider == snapshot.provider,
+              accountDigest.map({ AccountIdentity.prehashed(provider: provider, digest: $0) != nil }) ?? true,
+              snapshot.plan.map(Self.isSafeText) ?? true,
+              snapshot.windows.allSatisfy({ Self.isSafeText($0.label) }),
+              snapshot.bankedResets == nil,
+              snapshot.onDemand == nil,
+              snapshot.isFreeTier == nil
+        else { throw UsageError.malformedResponse("Invalid synced snapshot") }
+    }
+
+    private static func isSafeText(_ text: String) -> Bool {
+        !text.contains("@") && text.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
+    public static func encode(_ envelope: Self) throws -> Data {
+        try envelope.validate()
+        return try UsageCacheCodec.encode(envelope)
+    }
+
+    public static func decode(from data: Data) throws -> Self {
+        let envelope = try UsageCacheCodec.decode(Self.self, from: data)
+        try envelope.validate()
+        return envelope
     }
 }

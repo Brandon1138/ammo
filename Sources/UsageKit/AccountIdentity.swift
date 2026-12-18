@@ -10,8 +10,8 @@ import Foundation
 ///
 /// The provider subject is hashed rather than stored raw: some providers hand
 /// out an email address as the only stable handle, and a digest keeps the store
-/// useless to anything that reads it. The digest is device-local — it is written
-/// only to the App Group cache and never sent anywhere.
+/// useless to anything that reads it. Synced snapshots may include the digest
+/// to match the same account across devices.
 public struct AccountIdentity: Codable, Hashable, Sendable {
     public let provider: ProviderID
     /// Lowercase hex SHA-256 of the domain-separated provider subject.
@@ -20,6 +20,18 @@ public struct AccountIdentity: Codable, Hashable, Sendable {
     public init(provider: ProviderID, subject: String) {
         self.provider = provider
         self.subjectDigest = Self.digest(provider: provider, subject: subject)
+    }
+
+    private init(provider: ProviderID, subjectDigest: String) {
+        self.provider = provider
+        self.subjectDigest = subjectDigest
+    }
+
+    public static func prehashed(provider: ProviderID, digest: String) -> AccountIdentity? {
+        guard digest.utf8.count == 64,
+              digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        return AccountIdentity(provider: provider, subjectDigest: digest)
     }
 
     /// Domain-separated so the same opaque string issued by two providers can

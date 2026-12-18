@@ -148,7 +148,7 @@ private struct UsageView: View {
         ContentUnavailableView {
             Label("No accounts yet", systemImage: "battery.0percent")
         } description: {
-            Text("Add a Claude, Codex, Cursor, or OpenRouter account to see how much ammo you have left.")
+            Text("Add a Claude, Codex, Cursor, OpenRouter, or Antigravity account to see how much ammo you have left.")
         } actions: {
             ForEach(ProviderID.supported) { provider in
                 Button("Add \(provider.displayName)") {
@@ -210,9 +210,15 @@ private struct AccountSection: View {
                                 Button {
                                     openHistory(state.id, window.id)
                                 } label: {
-                                    UsageWindowRow(window: window,
-                                                   font: .subheadline,
-                                                   barHeight: 8)
+                                    if window.isBlockedByParentWindow == true {
+                                        BlockedUsageWindowRow(window: window,
+                                                              font: .subheadline,
+                                                              barHeight: 8)
+                                    } else {
+                                        UsageWindowRow(window: window,
+                                                       font: .subheadline,
+                                                       barHeight: 8)
+                                    }
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityHint("Shows usage history")
@@ -272,10 +278,16 @@ private struct AccountSection: View {
                     Spacer()
                     if !store.isDemoMode {
                         Menu {
-                            // Repairs an expired provider session under the same
-                            // account id, so history and widgets stay attached.
-                            Button("Sign In Again", systemImage: "person.badge.key") {
-                                reconnect(state.account)
+                            if state.account.provider == .antigravity {
+                                Button("Companion Setup", systemImage: "laptopcomputer") {
+                                    reconnect(state.account)
+                                }
+                            } else {
+                                // Repairs an expired provider session under the same
+                                // account id, so history and widgets stay attached.
+                                Button("Sign In Again", systemImage: "person.badge.key") {
+                                    reconnect(state.account)
+                                }
                             }
                             if store.canReorderAccounts {
                                 Button("Reorder Accounts", systemImage: "arrow.up.arrow.down",
@@ -298,21 +310,41 @@ private struct AccountSection: View {
 
             if let failure = state.activeFailure {
                 Section {
-                    RefreshIssueNotice(
-                        providerName: state.account.provider.displayName,
-                        failure: failure,
-                        hasCachedSnapshot: state.snapshot != nil,
-                        retryState: store.retryState(for: state.id,
-                                                     at: referenceDate),
-                        retry: {
-                            Task {
-                                await store.refresh(ids: [state.id], reason: .manual)
-                            }
-                        },
-                        reconnect: { reconnect(state.account) })
-                        .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                    if state.account.provider == .antigravity,
+                       let notice = AntigravityCopy.refreshNotice(for: failure,
+                                                                  diagnostic: state.lastError) {
+                        InlineStatusNotice(
+                            title: notice.title,
+                            message: notice.message,
+                            systemImage: notice.systemImage,
+                            actionTitle: notice.canRetry ? "Try Again" : nil,
+                            action: notice.canRetry ? {
+                                Task {
+                                    await store.refresh(ids: [state.id], reason: .manual)
+                                }
+                            } : nil)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    } else {
+                        RefreshIssueNotice(
+                            providerName: state.account.provider.displayName,
+                            failure: failure,
+                            hasCachedSnapshot: state.snapshot != nil,
+                            retryState: store.retryState(for: state.id,
+                                                         at: referenceDate),
+                            retry: {
+                                Task {
+                                    await store.refresh(ids: [state.id], reason: .manual)
+                                }
+                            },
+                            reconnect: state.account.provider == .antigravity
+                                ? nil
+                                : { reconnect(state.account) })
+                            .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
                 } footer: {
                     updatedFooter
                 }
@@ -335,5 +367,35 @@ private struct AccountSection: View {
             Text("Updated \(Text(updatedAt, style: .relative)) ago")
                 .textCase(nil)
         }
+    }
+}
+
+private struct BlockedUsageWindowRow: View {
+    let window: LimitWindow
+    var font: Font = .footnote
+    var barHeight: CGFloat = 7
+    var spacing: CGFloat = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(window.label)
+                    .font(font)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Label(AntigravityCopy.blockedCompact, systemImage: "pause.circle.fill")
+                    .font(font.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            CapsuleBar(fraction: window.remainingPercent / 100,
+                       color: .secondary.opacity(0.45),
+                       height: barHeight)
+            Text(AntigravityCopy.blockedByWeeklyLimit)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(window.label), \(AntigravityCopy.blockedByWeeklyLimit)")
     }
 }

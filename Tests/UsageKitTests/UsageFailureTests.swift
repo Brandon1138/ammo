@@ -14,6 +14,9 @@ import Testing
         #expect(UsageFailureClassifier.classify(UsageError.http(status: 401, body: "")) == .authentication)
         #expect(UsageFailureClassifier.classify(UsageError.http(status: 503, body: "")) == .serviceUnavailable)
         #expect(UsageFailureClassifier.classify(UsageError.malformedResponse("missing field")) == .invalidResponse)
+        let quotaError = UsageError.quotaNotReported("no quota")
+        #expect(UsageFailureClassifier.classify(quotaError) == .unavailable)
+        #expect(quotaError.description == "Quota not reported: no quota")
     }
 
     @Test func honoursCategoriesDeclaredByCallerErrors() {

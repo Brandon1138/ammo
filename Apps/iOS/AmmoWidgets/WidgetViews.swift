@@ -106,12 +106,21 @@ struct SmallAccountView: View {
                 Spacer(minLength: 0)
             }
             if let snapshot = state.snapshot, !snapshot.windows.isEmpty {
-                // Claude's optional model bucket only earns a row where the
-                // family has the height for it. ViewThatFits drops back to the
-                // two-window layout rather than clipping the third bar.
-                ViewThatFits(in: .vertical) {
-                    windows(snapshot: snapshot, limit: 3)
-                    windows(snapshot: snapshot, limit: 2)
+                // Claude's optional model bucket and Antigravity's four shared
+                // pool windows earn rows when the family has height for them.
+                // ViewThatFits drops back rather than clipping bars. Keep the
+                // branch outside ViewThatFits so an EmptyView never satisfies fit.
+                if snapshot.provider == .antigravity {
+                    ViewThatFits(in: .vertical) {
+                        windows(snapshot: snapshot, limit: 4)
+                        windows(snapshot: snapshot, limit: 3)
+                        windows(snapshot: snapshot, limit: 2)
+                    }
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        windows(snapshot: snapshot, limit: 3)
+                        windows(snapshot: snapshot, limit: 2)
+                    }
                 }
                 Spacer(minLength: 0)
             } else {
@@ -129,10 +138,10 @@ struct SmallAccountView: View {
             ForEach(compactGroups(snapshot, limit: limit), id: \.first!.id) { group in
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(group) { window in
-                        UsageWindowRow(window: window,
-                                       font: .subheadline,
-                                       barHeight: 7,
-                                       spacing: 2)
+                        WidgetUsageWindowRow(window: window,
+                                             font: .subheadline,
+                                             barHeight: 7,
+                                             spacing: 2)
                     }
                     ResetStatusLine(snapshot: snapshot,
                                     group: group,
@@ -247,19 +256,34 @@ struct MediumAccountView: View {
         VStack(alignment: .leading, spacing: 6) {
             Spacer(minLength: 0)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(hero.remainingPercentText)
-                    .font(.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit())
-                    .foregroundStyle(hero.isRunningLow ? hero.barColor : .primary)
-                    .widgetAccentable()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(qualifier(for: hero))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                if hero.isBlockedByParentWindow == true {
+                    Text(AntigravityCopy.blockedCompact)
+                        .font(.system(.title, design: .rounded).weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("by weekly limit")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                } else {
+                    Text(hero.remainingPercentText)
+                        .font(.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit())
+                        .foregroundStyle(hero.isRunningLow ? hero.barColor : .primary)
+                        .widgetAccentable()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(qualifier(for: hero))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
-            CapsuleBar(fraction: hero.remainingPercent / 100, color: hero.barColor, height: 9)
+            CapsuleBar(fraction: hero.remainingPercent / 100,
+                       color: hero.isBlockedByParentWindow == true ? .secondary.opacity(0.45) : hero.barColor,
+                       height: 9)
             if let freshness {
                 Text(freshness)
                     .font(.caption2)
@@ -282,6 +306,16 @@ struct MediumAccountView: View {
         var rows: [LedgerItem] = []
         if let reset = resetValue(for: hero) {
             rows.append(LedgerItem(id: "resets", label: "Resets", value: reset))
+        }
+        if snapshot.provider == .antigravity {
+            for window in snapshot.windows where window.id != hero.id {
+                let blocked = window.isBlockedByParentWindow == true
+                rows.append(LedgerItem(
+                    id: "ag-\(window.id)",
+                    label: window.label,
+                    value: blocked ? AntigravityCopy.blockedCompact : window.remainingPercentText,
+                    tint: blocked ? .secondary : (window.isRunningLow ? window.barColor : .primary)))
+            }
         }
         for window in snapshot.windows
         where window.kind == .modelScoped && window.id != hero.id {
@@ -391,11 +425,18 @@ struct ProviderListView: View {
                             .layoutPriority(1)
                         Spacer(minLength: 4)
                         if let worst = state.widgetPercentageWindow {
-                            Text(worst.remainingPercentText)
-                                .font(.headline.monospacedDigit())
-                                .foregroundStyle(worst.isRunningLow ? worst.barColor : .primary)
-                                .widgetAccentable()
-                                .fixedSize(horizontal: true, vertical: false)
+                            if worst.isBlockedByParentWindow == true {
+                                Text(AntigravityCopy.blockedCompact)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            } else {
+                                Text(worst.remainingPercentText)
+                                    .font(.headline.monospacedDigit())
+                                    .foregroundStyle(worst.isRunningLow ? worst.barColor : .primary)
+                                    .widgetAccentable()
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
                         } else {
                             Text(state.widgetCompactAvailabilityText)
                                 .font(.caption.weight(.medium))
@@ -404,7 +445,7 @@ struct ProviderListView: View {
                     }
                     if let worst = state.widgetPercentageWindow {
                         CapsuleBar(fraction: worst.remainingPercent / 100,
-                                   color: worst.barColor,
+                                   color: worst.isBlockedByParentWindow == true ? .secondary.opacity(0.45) : worst.barColor,
                                    height: 6)
                     }
                     if let window = state.widgetCompactModelWindow {
@@ -446,13 +487,22 @@ struct MediumAccountsView: View {
                             .lineLimit(1)
                             .frame(width: 76, alignment: .leading)
                         if let worst = state.widgetPercentageWindow {
+                            let blocked = worst.isBlockedByParentWindow == true
                             CapsuleBar(fraction: worst.remainingPercent / 100,
-                                       color: worst.barColor, height: 7)
-                            Text(worst.remainingPercentText)
-                                .font(.headline.monospacedDigit())
-                                .foregroundStyle(worst.isRunningLow ? worst.barColor : .primary)
-                                .widgetAccentable()
-                                .frame(width: 48, alignment: .trailing)
+                                       color: blocked ? .secondary.opacity(0.45) : worst.barColor,
+                                       height: 7)
+                            if blocked {
+                                Text(AntigravityCopy.blockedCompact)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 56, alignment: .trailing)
+                            } else {
+                                Text(worst.remainingPercentText)
+                                    .font(.headline.monospacedDigit())
+                                    .foregroundStyle(worst.isRunningLow ? worst.barColor : .primary)
+                                    .widgetAccentable()
+                                    .frame(width: 48, alignment: .trailing)
+                            }
                         } else {
                             Text(state.widgetCompactAvailabilityText)
                                 .font(.caption)
@@ -551,13 +601,14 @@ private struct LargeProviderSection: View {
                 Spacer(minLength: 0)
             }
             if let state, let snapshot = state.snapshot, !snapshot.windows.isEmpty {
-                ForEach(snapshot.widgetWindowGroups(limitedTo: windowLimit), id: \.first!.id) { group in
+                let effectiveLimit = provider == .antigravity ? max(windowLimit, 4) : windowLimit
+                ForEach(snapshot.widgetWindowGroups(limitedTo: effectiveLimit), id: \.first!.id) { group in
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(group) { window in
-                            UsageWindowRow(window: window,
-                                           font: .subheadline,
-                                           barHeight: 7,
-                                           spacing: 3)
+                            WidgetUsageWindowRow(window: window,
+                                                 font: .subheadline,
+                                                 barHeight: 7,
+                                                 spacing: 3)
                         }
                         ResetStatusLine(snapshot: snapshot,
                                         group: group,
@@ -684,6 +735,42 @@ private struct OpenRouterCreditsPanel: View {
         }
     }
 
+}
+
+/// Widget window row that honors `isBlockedByParentWindow` without altering
+/// non-blocked provider rendering.
+private struct WidgetUsageWindowRow: View {
+    let window: LimitWindow
+    var font: Font = .footnote
+    var barHeight: CGFloat = 7
+    var spacing: CGFloat = 4
+
+    var body: some View {
+        if window.isBlockedByParentWindow == true {
+            VStack(alignment: .leading, spacing: spacing) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(window.label)
+                        .font(font)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(AntigravityCopy.blockedCompact)
+                        .font(font.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                CapsuleBar(fraction: window.remainingPercent / 100,
+                           color: .secondary.opacity(0.45),
+                           height: barHeight)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(window.label), \(AntigravityCopy.blockedByWeeklyLimit)")
+        } else {
+            UsageWindowRow(window: window,
+                           font: font,
+                           barHeight: barHeight,
+                           spacing: spacing)
+        }
+    }
 }
 
 @available(iOS 27.0, *)

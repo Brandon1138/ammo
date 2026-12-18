@@ -2,7 +2,7 @@
 
 **Ammo** is an iOS app + home-screen widgets that show how much included and
 on-demand usage you have left across your AI coding subscriptions — Claude Code,
-Codex, Cursor, and OpenRouter today; Antigravity later.
+Codex, Cursor, OpenRouter, and Antigravity (via Mac companion + private CloudKit sync).
 
 This document is the deliverable. It exists so that **you can rebuild Ammo yourself**
 by handing this spec to a coding agent (Claude Code or similar), instead of granting a
@@ -12,11 +12,13 @@ instructions for re-deriving any contract that has drifted since this spec was w
 
 ## Trust model (why DIY)
 
-- **No server.** The app talks directly from your device to Anthropic/OpenAI. Nothing
-  is proxied, logged, or aggregated anywhere.
+- **No server.** Direct providers talk from your device to Anthropic/OpenAI/Cursor/OpenRouter.
+  Antigravity reads only from your own private CloudKit database (`iCloud.com.brandon.ammo`)
+  populated by the macOS `ammo-companion`. Nothing is proxied, logged, or aggregated by Ammo.
 - **Tokens never leave the device.** Credentials live in the iOS Keychain
   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, non-synchronizable, excluded
-  from backup migration, and never transferred to another device).
+  from backup migration, and never transferred to another device). Antigravity stores no
+  Google OAuth credentials or tokens on iOS and never calls `cloudcode-pa.googleapis.com`.
 - **Do not overstate credential scope.** Claude, Codex, and Cursor OAuth tokens can
   do more than read usage. OpenRouter uses an ordinary inference key because its
   current-key endpoint accepts that key; Ammo never asks for the more powerful
@@ -510,6 +512,43 @@ limit behavior, exchange response, and `/api/v1/key` access are exercised end to
 on a physical iPhone. `/api/v1/credits`, `/api/v1/activity`, and key administration
 require a Management key and are out of scope.
 
+### Antigravity — `cliUsage` LIVE-VERIFIED 2026-12-18 (`agy 1.6.0`); `statusLine` `UNVERIFIED-LIVE`
+
+Antigravity uses the Mac companion architecture (Option 2 in
+[`ANTIGRAVITY_RESEARCH.md`](ANTIGRAVITY_RESEARCH.md)) under the frozen Wave 1 contract in
+[`docs/antigravity/CONTRACT.md`](docs/antigravity/CONTRACT.md). iOS never performs Google
+OAuth, stores no Google tokens, and makes no requests to `cloudcode-pa.googleapis.com`.
+
+- **Mac companion (`ammo-companion`)**: `setup-check` validates `agy >= 1.5.22` and
+  checks `~/.gemini/antigravity-cli/settings.json`; `statusline` parses stdin (shape
+  remains `UNVERIFIED-LIVE`, hashing optional email locally into `AccountIdentity` and
+  never syncing it raw); `refresh` runs `agy usage --json`.
+- **CloudKit sync contract**: private database in container `iCloud.com.brandon.ammo`,
+  default zone, record type `SyncedAccountSnapshot`, record name `antigravity-<digest>`
+  or `antigravity-default`. `Ammo` holds the CloudKit entitlement; `AmmoWidgets` stays
+  cache-first with no CloudKit entitlement.
+- **Wire envelope (`SyncedSnapshotEnvelope`)**: `schemaVersion` (`1`), `provider`
+  (`"antigravity"`), optional `accountDigest` (64-char lowercase hex SHA-256), `source`
+  (`"statusLine"` | `"cliUsage"`), `snapshot` (`UsageSnapshot`), and `exportedAt`.
+  There is no `label` field on the wire (display label stays local on iOS). iOS decodes
+  `payloadJSON` exclusively via `SyncedSnapshotEnvelope.decode(from:)`.
+- **Single-account merge (D4)**: v1 treats Antigravity as one account on iOS; across
+  valid `SyncedAccountSnapshot` records, the newest `exportedAt` wins. Strictly older
+  snapshots never regress the cached `UsageSnapshot`.
+- **Normalized windows**: `Gemini 5-hour`, `Gemini weekly`, `Claude/GPT 5-hour`, and
+  `Claude/GPT weekly`. Individual models listed in `groups[].description` never become
+  separate bars.
+- **Blocking & availability (D1/D5/D7)**: an exhausted (`remaining_fraction <= 0.00001`)
+  or disabled weekly bucket marks its sibling 5-hour bucket `isBlockedByParentWindow = true`,
+  rendered as **Blocked** rather than an active percentage. Omitted `remaining_fraction`
+  is dropped (never defaulted to `0%`); explicit `null`/invalid fails as
+  `malformedResponse`; all-omitted / Workspace info-only responses throw
+  `UsageError.quotaNotReported`, mapped to `UsageFailureKind.unavailable` with copy:
+  `"Antigravity doesn't report quota for this account."`
+- **Provider list & XL board (D6)**: `.antigravity` is included in `ProviderID.supported`.
+  The XL portrait board displays the top four providers in user account order (unchanged
+  `[.codex, .claude, .cursor, .openRouter]` when Antigravity is not configured).
+
 ### Desktop credential locations (dev harness / macOS app)
 
 - Claude Code: macOS Keychain, generic password item **`Claude Code-credentials`** —
@@ -532,11 +571,13 @@ require a Management key and are out of scope.
   contract have deterministic coverage. A real ordinary key response and the
   documented PKCE localhost/code-exchange flow still require physical-iPhone
   validation before replacing import onboarding or claiming live support.
-- **Antigravity** (Google; Gemini remains the model brand) — implementation deferred.
-  The available local and remote quota surfaces, authentication constraints,
-  policy risk, architecture options, and required live proof are documented in
-  [ANTIGRAVITY_RESEARCH.md](ANTIGRAVITY_RESEARCH.md). No adapter is promised until
-  the direct-iOS OAuth and quota-fidelity questions in that document are validated.
+- **Antigravity** (Google; Gemini remains the model brand) — Wave 1 implemented via
+  Mac companion (`ammo-companion`) + private CloudKit snapshot sync; see
+  [`docs/antigravity/CONTRACT.md`](docs/antigravity/CONTRACT.md) and
+  [`ANTIGRAVITY_RESEARCH.md`](ANTIGRAVITY_RESEARCH.md). The `agy usage --json`
+  (`cliUsage`) contract was live-verified on `agy 1.6.0` (2026-12-18); the `statusLine`
+  stdin schema remains `UNVERIFIED-LIVE` as an open follow-up. The upstream CLI
+  contract is unofficial and may drift.
 - **Claude refresh grant** — implemented per standard OAuth but not yet exercised
   live (see §Claude).
 - **Codex token lifetime** — access-token JWT expiry not pinned down; the CLI
@@ -562,7 +603,12 @@ Generated project: `cd Apps/iOS && xcodegen` → `Ammo.xcodeproj` (gitignored;
 - **AmmoWidgets** (widget extension, `com.brandon.ammo.widgets`) — sources in
   `Apps/iOS/AmmoWidgets/` + `Shared/`.
 
-Both targets carry the App Group `group.com.brandon.ammo`. `Shared/` is compiled
+Both targets carry the App Group `group.com.brandon.ammo` and shared Keychain access
+group `$(AppIdentifierPrefix)com.brandon.ammo.shared` (`JN24JD42L3.com.brandon.ammo.shared`).
+Only the `Ammo` target carries CloudKit/iCloud entitlements (`iCloud.com.brandon.ammo`);
+`AmmoWidgets` defines `AMMO_WIDGET_EXTENSION`, carries no CloudKit entitlement, and
+remains strictly cache-first. Current release config: version `0.2.0` (Build `21`),
+backward-compatible with Build `20` cached `[AccountState]` files. `Shared/` is compiled
 into each target (not a framework): `SharedStore` (accounts + latest snapshots as
 JSON in the App Group; both processes read and may update it under shared locks)
 and the usage color/glyph styling. Widget timelines can contact providers through
@@ -651,17 +697,20 @@ state, then request widget reloads after app-owned changes.
   account slots. With no explicit configuration, accounts follow the order set in the
   app (see **Account order**); accounts the person never placed fall back to the older
   heuristic — quota windows first, metered-only next, unavailable last.
-- **Accounts widget, systemExtraLargePortrait** (iPhone, iOS 27+): a fixed board
-  of four stacked full-width panels, one per shipping provider — Codex, Claude,
-  Cursor, OpenRouter, always in that order. The family is one grid column wide and
+- **Accounts widget, systemExtraLargePortrait** (iPhone, iOS 27+): four stacked
+  full-width panels showing the top four providers in user account order (unchanged
+  Codex, Claude, Cursor, OpenRouter when Antigravity is not configured). Antigravity
+  panels expand the window budget to four so Gemini 5-hour/weekly and Claude/GPT
+  5-hour/weekly all remain visible without fabricating per-model bars. The family is
+  one grid column wide and
   six rows tall (about one and a half `systemLarge` heights), so the panels split
   the height four ways and each stays as wide as a `systemMedium` widget; a 2×2
   grid at this aspect would halve the width the meters read at without buying back
-  enough height. This family ignores the instance's account
-  order and slot selection: the ordered First–Fourth slots configure the small,
-  medium, and large families only, and the board's panel order is not
-  configurable. Codex, Claude, and Cursor panels show up to
-  `WidgetProviderPanels.boardWindowLimit` (two) of their own windows with the
+  enough height. The ordered First–Fourth slots configure the small, medium, and large
+  families; when Antigravity is configured, the board picks the top four providers from
+  the app's account order (otherwise it keeps Codex, Claude, Cursor, OpenRouter in fixed
+  order). Codex, Claude, and Cursor panels show up to
+  `WidgetProviderPanels.boardWindowLimit` (three) of their own windows with the
   shared reset footer; OpenRouter shows its USD key meter
   (remaining against the budget with the period the spend belongs to, or
   `Pay-as-you-go` with spend to date and today's spend) plus its free-model request

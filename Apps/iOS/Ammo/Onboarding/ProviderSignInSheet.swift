@@ -16,7 +16,7 @@ struct ProviderSignInSheet: View {
         case .codex: CodexOnboardingView(reconnecting: reconnecting)
         case .cursor: CursorOnboardingView(reconnecting: reconnecting)
         case .openRouter: OpenRouterOnboardingView(reconnecting: reconnecting)
-        case .antigravity: EmptyView() // deferred, see SPEC.md
+        case .antigravity: AntigravityOnboardingView(reconnecting: reconnecting)
         }
     }
 }
