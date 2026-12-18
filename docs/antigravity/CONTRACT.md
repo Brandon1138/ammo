@@ -273,3 +273,21 @@ Both commands were attempted inside the standard sandbox on 2026-12-18 (SwiftPM 
 5. **Unavailable bucket representation:** When `remaining_fraction` is omitted on one bucket, is dropping that bucket from `UsageSnapshot.windows` sufficient, or should Wave 1 add an explicit unavailable marker on `LimitWindow`?
 6. **`ProviderID.supported` & iOS board layout:** Multiple existing tests (`MIK92Tests.swift:14`, `MIK95Tests.swift:60-61`, `DemoModeTests.swift:14`, `AntigravityTests.swift:148`) pin `ProviderID.supported` to 4 providers. Wave 1 needs a decision on whether `.antigravity` joins `ProviderID.supported` and how `WidgetProviderPanels` renders a 5th provider.
 7. **Workspace / informational-only UX:** Confirm the exact `agy` output on a Workspace account (live capture) and desired `UsageError` / UI copy.
+
+---
+
+## 9. Orchestrator Decisions (resolve §8, binding for Wave 1)
+
+| # | Question | Decision | Owner |
+| --- | --- | --- | --- |
+| D1 | Exhausted weekly without `disabled` | Within a group, weekly `remaining_fraction <= 0.00001` **or** weekly `disabled == true` marks the sibling `.session` bucket `isBlockedByParentWindow = true`, regardless of any flag on the 5h bucket. Drop the `disabled == true` gate at `AntigravityCLIParser.swift:171`. | Track A |
+| D2 | Live statusLine payload | Stays `UNVERIFIED-LIVE`. The parser must be tolerant (ignore unknown keys, accept missing optional fields). A raw email, if present, is hashed on the Mac into `AccountIdentity` and never persisted or published. The PR flags this as an open follow-up. | Track A |
+| D3 | `label` in envelope | **Remove `label`** from `SyncedSnapshotEnvelope`. Keep `schemaVersion = 1` (never shipped). `validate()` must also enforce `provider == .antigravity`. iOS derives the display name locally. Wire fields: `schemaVersion, provider, accountDigest?, source, snapshot, exportedAt`. | Track A (iOS must never reference `label`) |
+| D4 | Cross-source `accountDigest` | `ammo-companion` caches the last-seen statusLine `accountDigest` (digest only, companion-owned state file, 0600) and `refresh` attaches it. With no cached digest, the record ID stays `antigravity-default`. iOS v1 treats Antigravity as a single account: across Antigravity records, the newest `exportedAt` wins. | A (Mac), B (iOS merge) |
+| D5 | Unavailable buckets | No `LimitWindow` schema change. Omitted `remaining_fraction` → bucket dropped from `windows`. Explicit `null`/invalid → `malformedResponse`. Every bucket omitted → `UsageError.quotaNotReported`. | Track A |
+| D6 | `ProviderID.supported` / board | `.antigravity` **joins `ProviderID.supported`**. Track A updates `Models.swift` and the UsageKit tests (`AntigravityTests.swift:148`). Track B updates the iOS tests (`MIK92Tests`, `MIK95Tests`, `DemoModeTests`). The XL board shows the top 4 providers in the user's account order (locked decision 4). | A + B |
+| D7 | Workspace / informational-only | Add `UsageError.quotaNotReported(String)`. `UsageFailureClassifier` maps it to the **existing** `UsageFailureKind.unavailable` (no new kind). iOS copy for Antigravity + `.unavailable`: "Antigravity doesn't report quota for this account." | A (error), B (copy) |
+| D8 | Error envelopes | Missing or non-`SUCCESS` `status` → error path. Scan auth markers (`GEMINI_API_KEY`, sign-in text) only when status is not `SUCCESS`; on a match → `notAuthenticated`, otherwise → `malformedResponse`. `AntigravityCLIRunner` forwards parsed `UsageError`s from non-zero exits instead of collapsing them to `commandFailed`. | Track A |
+| D9 | Other §6 findings | Fix #2, #3, #5 (empty-string fallback), #6 (dedupe `(kind,label)`, first wins), #10. #7 (no plan in cliUsage) is accepted as-is. | Track A |
+
+Host baseline (orchestrator, outside sandbox, 2026-12-18 on `68a6725`): `swift test` **green**, 229 tests / 25 suites (UsageKit) + 9 tests (Offline companion).
