@@ -13,6 +13,11 @@ struct SettingsView: View {
     @State private var model = NotificationSettingsModel()
     @State private var payloadExport: PayloadExport?
     @State private var payloadExportError: String?
+    @State private var isShowingAntigravitySetup = false
+
+    private var antigravityState: AccountState? {
+        store.states.first { $0.account.provider == .antigravity }
+    }
 
     var body: some View {
         NavigationStack {
@@ -63,6 +68,23 @@ struct SettingsView: View {
                     Text("Monthly reset alerts fire when Cursor's monthly allowance renews.")
                 }
                 .disabled(!model.preferences.masterEnabled)
+
+                Section {
+                    LabeledContent(
+                        "Status",
+                        value: antigravityStatusText)
+                    Button {
+                        isShowingAntigravitySetup = true
+                    } label: {
+                        Label(
+                            antigravityState == nil ? "Set Up Antigravity" : "Companion Setup",
+                            systemImage: "laptopcomputer")
+                    }
+                } header: {
+                    Text("Antigravity Sync")
+                } footer: {
+                    Text("Synced from your Mac via private iCloud (CloudKit). Run ammo-companion setup-check or ammo-companion refresh on your Mac. No Google OAuth or tokens are stored on this iPhone.")
+                }
 
                 Section {
                     disclosureRow(
@@ -127,6 +149,9 @@ struct SettingsView: View {
             .sheet(item: $payloadExport) { export in
                 ActivityShareSheet(items: [export.url])
             }
+            .sheet(isPresented: $isShowingAntigravitySetup) {
+                AntigravityOnboardingView(reconnecting: antigravityState?.account)
+            }
             .alert("Couldn't Export Payloads", isPresented: payloadExportAlertBinding) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -140,6 +165,23 @@ struct SettingsView: View {
             get: { payloadExportError != nil },
             set: { if !$0 { payloadExportError = nil } }
         )
+    }
+
+    private var antigravityStatusText: String {
+        guard let state = antigravityState else { return "Not configured" }
+        if state.snapshot != nil {
+            if let updatedAt = state.updatedAt {
+                return "Synced \(updatedAt.formatted(.relative(presentation: .named)))"
+            }
+            return "Synced"
+        }
+        if state.lastError == AntigravitySyncClient.noSnapshotDiagnostic {
+            return "Waiting for Mac sync"
+        }
+        if state.activeFailure == .unavailable {
+            return "Quota unavailable"
+        }
+        return "Configured"
     }
 
     private func exportRawUsagePayloads() {
@@ -198,11 +240,11 @@ struct SettingsView: View {
 
 enum AmmoPrivacyDisclosure {
     static let localData =
-        "Credentials stay in iOS Keychain. Account labels, usage snapshots, history, refresh data, and widget preferences stay on this device in Ammo's App Group."
+        "Credentials stay in iOS Keychain. Account labels, usage snapshots, history, refresh data, and widget preferences stay on this device in Ammo's App Group. Antigravity sync reads normalized usage snapshots and a hashed account digest from your private iCloud (CloudKit) database — never Google tokens, emails, or raw CLI output."
     static let providerProcessing =
-        "When you sign in or refresh, Ammo sends requests directly to the provider you chose. That provider processes them under its own privacy policy. Ammo has no developer-operated server."
+        "When you sign in or refresh, Ammo sends requests directly to the provider you chose. Antigravity reads only from your private iCloud database written by your Mac companion. That provider processes requests under its own privacy policy. Ammo has no developer-operated server."
     static let nonAffiliation =
-        "Ammo is an independent app. It is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI, Anysphere, or OpenRouter."
+        "Ammo is an independent app. It is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI, Anysphere, OpenRouter, or Google."
     static let privacyPolicyURL = URL(
         string: "https://brandon1138.github.io/ammo/privacy-policy/")!
     static let supportURL = URL(

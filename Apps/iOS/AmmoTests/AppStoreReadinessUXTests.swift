@@ -85,7 +85,7 @@ struct AppStoreReadinessUXTests {
         #expect(AmmoPrivacyDisclosure.providerProcessing.contains("directly to the provider"))
         #expect(AmmoPrivacyDisclosure.providerProcessing.contains("no developer-operated server"))
         #expect(AmmoPrivacyDisclosure.nonAffiliation.hasPrefix("Ammo is an independent app."))
-        for provider in ["Anthropic", "OpenAI", "Anysphere", "OpenRouter"] {
+        for provider in ["Anthropic", "OpenAI", "Anysphere", "OpenRouter", "Google"] {
             #expect(AmmoPrivacyDisclosure.nonAffiliation.contains(provider))
         }
         #expect(AmmoPrivacyDisclosure.privacyPolicyURL.scheme == "https")

@@ -362,6 +362,26 @@ extension AccountState {
         providerBoardPlaceholders(includesFable: false)
     }
 
+    static var antigravityPlaceholder: AccountState {
+        AccountState(
+            account: StoredAccount(provider: .antigravity, label: "Antigravity"),
+            snapshot: UsageSnapshot(
+                provider: .antigravity,
+                plan: nil,
+                windows: [
+                    LimitWindow(kind: .session, label: "Gemini 5-hour", usedPercent: 77,
+                                resetsAt: Date(timeIntervalSinceNow: 0.9 * 3600)),
+                    LimitWindow(kind: .weekly, label: "Gemini weekly", usedPercent: 20,
+                                resetsAt: Date(timeIntervalSinceNow: 6.8 * 86400)),
+                    LimitWindow(kind: .session, label: "Claude/GPT 5-hour", usedPercent: 46,
+                                resetsAt: Date(timeIntervalSinceNow: 4.1 * 3600)),
+                    LimitWindow(kind: .weekly, label: "Claude/GPT weekly", usedPercent: 23,
+                                resetsAt: Date(timeIntervalSinceNow: 6.9 * 86400)),
+                ]),
+            lastError: nil,
+            updatedAt: .now)
+    }
+
     private static func providerBoardPlaceholders(includesFable: Bool) -> [AccountState] {
         let codexWindows = [
             LimitWindow(kind: .weekly, label: "Weekly", usedPercent: 30,

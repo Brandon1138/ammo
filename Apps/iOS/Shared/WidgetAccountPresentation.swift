@@ -63,12 +63,14 @@ struct WidgetProviderSlot: Identifiable {
 }
 
 enum WidgetProviderPanels {
-    /// Fixed panel order, matching the provider ranking used by the default
-    /// account ordering so the board does not move between refreshes.
-    static let allProviders: [ProviderID] = [.codex, .claude, .cursor, .openRouter]
+    /// All supported providers in default ranking order.
+    static let allProviders: [ProviderID] = [.codex, .claude, .cursor, .openRouter, .antigravity]
 
-    /// Four shipping providers always occupy the board.
-    static var providers: [ProviderID] { allProviders }
+    /// Maximum panels displayed on the tall XL portrait board.
+    static let boardLimit = 4
+
+    /// Default four-panel order when Antigravity is not configured.
+    static var providers: [ProviderID] { Array(allProviders.prefix(boardLimit)) }
 
     /// Families the Accounts widget offers. The board is drawn in
     /// `systemExtraLargePortrait`, the tall portrait family iOS 27 added to the
@@ -96,24 +98,78 @@ enum WidgetProviderPanels {
 
     /// Three windows preserve Claude's Session, Weekly, and provider-reported
     /// model bucket (currently Fable) without manufacturing a row on plans that
-    /// omit it. Other providers naturally collapse to their shorter lists.
+    /// omit it. Antigravity overrides this to 4 in the board view so both
+    /// Gemini and Claude/GPT 5-hour/weekly pools stay visible.
     static let boardWindowLimit = 3
 
-    /// One slot per shipping provider. Where several accounts share a provider,
-    /// the person's top-ranked account of that provider takes the slot; the
-    /// most-complete-usage heuristic decides only when they have placed none of
-    /// them. The order is read once here rather than per provider so all four
-    /// panels are resolved against the same stored list.
+    /// Top four providers for the XL board.
+    ///
+    /// When Antigravity is not configured, keeps the unchanged fixed order
+    /// `[.codex, .claude, .cursor, .openRouter]`. When Antigravity is
+    /// configured, selects the top four distinct providers in user account
+    /// order (falling back to default ranking for unconfigured slots).
     static func slots(
         states: [AccountState],
         order: AccountOrder = AccountOrderStore.load()
     ) -> [WidgetProviderSlot] {
-        providers.map { provider in
+        let hasAntigravity = states.contains { $0.account.provider == .antigravity }
+        let selectedProviders: [ProviderID]
+        if !hasAntigravity {
+            selectedProviders = providers
+        } else {
+            let orderedStates = WidgetAccountOrder.defaultOrder(states, order: order)
+            var picked: [ProviderID] = []
+            for state in orderedStates where !picked.contains(state.account.provider) {
+                picked.append(state.account.provider)
+                if picked.count == boardLimit { break }
+            }
+            if picked.count < boardLimit {
+                for provider in allProviders where !picked.contains(provider) {
+                    picked.append(provider)
+                    if picked.count == boardLimit { break }
+                }
+            }
+            selectedProviders = picked
+        }
+        return selectedProviders.map { provider in
             let candidates = states.filter { $0.account.provider == provider }
             return WidgetProviderSlot(
                 provider: provider,
                 state: WidgetAccountOrder.defaultOrder(candidates, order: order).first)
         }
+    }
+}
+
+enum AntigravityCopy {
+    static let quotaNotReported = "Antigravity doesn't report quota for this account."
+    static let quotaNotReportedCompact = "No quota"
+    static let waitingForSync = "Waiting for Mac companion sync. Run ammo-companion refresh on your Mac."
+    static let waitingForSyncCompact = "Waiting"
+    static let iCloudUnavailable = "Sign in to iCloud on this iPhone to sync Antigravity usage from your Mac."
+    static let missingEntitlement = "CloudKit sync isn't available in this build."
+    static let blockedByWeeklyLimit = "Blocked by weekly limit"
+    static let blockedCompact = "Blocked"
+
+    static func refreshNotice(
+        for failure: UsageFailureKind,
+        diagnostic: String?
+    ) -> (title: String, message: String, systemImage: String, canRetry: Bool)? {
+        if diagnostic == AntigravitySyncClient.noSnapshotDiagnostic {
+            return ("Waiting for first sync", waitingForSync, "icloud.and.arrow.down", true)
+        }
+        if diagnostic == AntigravitySyncClient.iCloudUnavailableDiagnostic {
+            return ("iCloud unavailable", iCloudUnavailable, "icloud.slash", true)
+        }
+        if diagnostic == AntigravitySyncClient.missingEntitlementDiagnostic {
+            return ("iCloud sync unavailable", missingEntitlement, "exclamationmark.icloud", false)
+        }
+        if failure == .unavailable {
+            return ("Quota unavailable", quotaNotReported, "exclamationmark.circle", false)
+        }
+        if failure == .authentication {
+            return ("iCloud needs attention", iCloudUnavailable, "icloud.slash", true)
+        }
+        return nil
     }
 }
 
@@ -159,11 +215,39 @@ extension AccountState {
     }
 
     var widgetAvailabilityText: String {
+        if account.provider == .antigravity {
+            if lastError == AntigravitySyncClient.noSnapshotDiagnostic {
+                return AntigravityCopy.waitingForSync
+            }
+            if lastError == AntigravitySyncClient.iCloudUnavailableDiagnostic {
+                return AntigravityCopy.iCloudUnavailable
+            }
+            if lastError == AntigravitySyncClient.missingEntitlementDiagnostic {
+                return AntigravityCopy.missingEntitlement
+            }
+            if activeFailure == .unavailable {
+                return AntigravityCopy.quotaNotReported
+            }
+        }
         if snapshot?.onDemand?.isEmpty == false { return "Metered usage only" }
         return activeFailure == nil ? "No usage limits yet" : "Update paused — open Ammo"
     }
 
     var widgetCompactAvailabilityText: String {
+        if account.provider == .antigravity {
+            if lastError == AntigravitySyncClient.noSnapshotDiagnostic {
+                return AntigravityCopy.waitingForSyncCompact
+            }
+            if lastError == AntigravitySyncClient.iCloudUnavailableDiagnostic {
+                return "iCloud off"
+            }
+            if lastError == AntigravitySyncClient.missingEntitlementDiagnostic {
+                return "Unavailable"
+            }
+            if activeFailure == .unavailable {
+                return AntigravityCopy.quotaNotReportedCompact
+            }
+        }
         if snapshot?.onDemand?.isEmpty == false { return "Metered" }
         return activeFailure == nil ? "No limits" : "Paused"
     }

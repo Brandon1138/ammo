@@ -15,7 +15,16 @@ struct DemoModeTests {
         #expect(states.filter { $0.account.provider != .openRouter }
             .allSatisfy { $0.snapshot?.windows.isEmpty == false })
         #expect(states.first { $0.account.provider == .openRouter }?.snapshot?.windows == [])
-        #expect(states.allSatisfy { $0.snapshot?.onDemand?.isEmpty == false })
+        #expect(states.filter { $0.account.provider != .antigravity }
+            .allSatisfy { $0.snapshot?.onDemand?.isEmpty == false })
+        let antigravity = states.first { $0.account.provider == .antigravity }
+        #expect(antigravity?.snapshot?.onDemand == nil)
+        #expect(antigravity?.snapshot?.windows.map(\.label) == [
+            "Gemini 5-hour",
+            "Gemini weekly",
+            "Claude/GPT 5-hour",
+            "Claude/GPT weekly",
+        ])
         #expect(history.count == states.count * 84)
         #expect(Set(history.map(\.accountID)) == Set(states.map(\.id)))
     }

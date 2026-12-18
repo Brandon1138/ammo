@@ -9,10 +9,11 @@ import UsageKit
 struct MIK92Tests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test("OpenRouter is the fourth shipping provider")
+    @Test("OpenRouter is included in the shipping provider list")
     func providerSelectorEnumeration() {
-        #expect(ProviderID.supported == [.claude, .codex, .cursor, .openRouter])
+        #expect(ProviderID.supported == [.claude, .codex, .cursor, .openRouter, .antigravity])
         #expect(ProviderID.openRouter.displayName == "OpenRouter")
+        #expect(ProviderID.antigravity.displayName == "Antigravity")
     }
 
     @Test("No-limit spending is amount-only, never remaining capacity")

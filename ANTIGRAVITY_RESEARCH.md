@@ -1,6 +1,6 @@
 # Antigravity Usage Research
 
-**Status:** Research complete; no implementation has been attempted.
+**Status:** Wave 1 implemented via Architecture Option 2 (Mac companion `ammo-companion` + private CloudKit snapshot sync). Zero Google OAuth/tokens on iOS; zero `cloudcode-pa.googleapis.com` calls from iOS. See [`docs/antigravity/CONTRACT.md`](docs/antigravity/CONTRACT.md) for the frozen Wave 1 contract (`agy 1.6.0` `cliUsage` live-verified 2026-12-18; `statusLine` remains `UNVERIFIED-LIVE`).
 **Research date:** 2026-07-17
 **Contract stability:** Unofficial and expected to drift.
 

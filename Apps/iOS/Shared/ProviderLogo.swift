@@ -2,8 +2,9 @@ import SwiftUI
 import UsageKit
 import WidgetKit
 
-/// Official provider artwork. Shipping providers deliberately have no drawn
-/// fallback: if a first-party asset is missing, that is a build defect.
+/// Official provider artwork for providers with cleared/accepted assets.
+/// Antigravity intentionally uses a monochrome SF Symbol fallback so no
+/// third-party icon asset is bundled (see `docs/asset-resourcing.md`).
 struct ProviderLogo: View {
     enum Role {
         case standard
@@ -27,6 +28,7 @@ struct ProviderLogo: View {
             } else if let fallbackSymbolName = provider.fallbackSymbolName {
                 Image(systemName: fallbackSymbolName)
                     .resizable()
+                    .symbolRenderingMode(.monochrome)
                     .aspectRatio(contentMode: .fit)
                     .foregroundStyle(.primary)
             }

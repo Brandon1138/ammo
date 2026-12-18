@@ -52,13 +52,15 @@ struct MIK95Tests {
         #expect(groups.map(\.count) == [1, 2])
     }
 
-    @Test("The board keeps a fixed panel per shipping provider")
+    @Test("The board defaults to four fixed panels across all shipping providers")
     func fixedPanelOrder() {
         let slots = WidgetProviderPanels.slots(states: [])
 
         #expect(slots.map(\.provider) == [.codex, .claude, .cursor, .openRouter])
-        #expect(WidgetProviderPanels.providers.count == ProviderID.supported.count)
-        #expect(Set(WidgetProviderPanels.providers) == Set(ProviderID.supported))
+        #expect(WidgetProviderPanels.providers == [.codex, .claude, .cursor, .openRouter])
+        #expect(WidgetProviderPanels.allProviders == [.codex, .claude, .cursor, .openRouter, .antigravity])
+        #expect(WidgetProviderPanels.allProviders.count == ProviderID.supported.count)
+        #expect(Set(WidgetProviderPanels.allProviders) == Set(ProviderID.supported))
         #expect(slots.allSatisfy { $0.state == nil })
     }
 
